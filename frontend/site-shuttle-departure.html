@@ -22,6 +22,12 @@
       <output id="departure-meeting-result" role="status"></output>
       <button id="download-meeting-display" type="button" disabled>下载当班公示屏材料</button>
       <a href="./site-shuttle-display.html">打开会合公示屏</a>
+      <form id="receive-meeting-display-start">
+        <label>公示屏启屏确认（换屏登记） <input id="meeting-display-start-file" type="file" accept=".json,application/json" required></label>
+        <button>接续登记实际启屏</button>
+      </form>
+      <output id="meeting-display-start-result" role="status"></output>
+      <ul id="meeting-display-records"></ul>
       <form id="receive-meeting-display-end">
         <label>公示屏撤下确认 <input id="meeting-display-end-file" type="file" accept=".json,application/json" required></label>
         <button>登记撤屏确认</button>

@@ -7,6 +7,10 @@ export const meetingPoints = {
   'west-shelter': '西侧候车亭',
 };
 
+function issuedKey(site) {
+  return 'release-verify-desk:shuttle-meeting-points:issued:' + encodeURIComponent(site);
+}
+
 export function currentMeetingPoint(site, shift) {
   if (!shift) return undefined;
   const record = readRecords(SHUTTLE_MEETING_POINTS)[site];
@@ -22,4 +26,19 @@ export function publishMeetingPoint(site, shift, point) {
   const record = { point, label: meetingPoints[point], activatedAt: active.activatedAt, announcedAt: new Date().toISOString() };
   localStorage.setItem(SHUTTLE_MEETING_POINTS, JSON.stringify({ ...records, [site]: record }));
   return record;
+}
+
+// 登记本站为某次会合点发布出具的公示屏材料（同一次换屏可独立准备多份，互不顶替）。
+export function registerIssuedMeetingDisplay(site, display) {
+  const key = issuedKey(site);
+  const records = readRecords(key);
+  if (records[display.id]) return records[display.id];
+  const record = { id: display.id, point: display.point, announcedAt: display.announcedAt,
+    activatedAt: display.activatedAt, issuedAt: new Date().toISOString() };
+  localStorage.setItem(key, JSON.stringify({ ...records, [display.id]: record }));
+  return record;
+}
+
+export function issuedMeetingDisplays(site) {
+  return Object.values(readRecords(issuedKey(site)));
 }

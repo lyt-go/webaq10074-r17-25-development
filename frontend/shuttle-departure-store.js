@@ -1,7 +1,8 @@
 import { readRecords } from './release-evidence.js';
 import { findReservation, sameShift } from './shuttle-store.js';
 import { siteNotice } from './site-notice-store.js';
-import { currentMeetingPoint } from './shuttle-meeting-store.js';
+import { currentMeetingPoint, issuedMeetingDisplays } from './shuttle-meeting-store.js';
+import { meetingDisplayIsLive } from './shuttle-meeting-display.js';
 import { collectBoardingReceipt, collectDriverReceipt, driverHandoff, issueDriverOrder, requireDriverReceipt } from './shuttle-driver-handoff.js';
 
 function departuresKey(site) {
@@ -26,6 +27,21 @@ function currentShift(site, expectedShift) {
   return current;
 }
 
+// 西侧候车亭的接驳车，必须凭本次换屏且在现场实际启屏的公示办理结果发车；
+// 北门等其他独立车次不受影响。仅下载材料、试开后撤下或另一块屏的回交都不能代替实际启屏。
+// 预备行程在登记时按当时的会合点留痕：换屏前登记的北门原车仍按北门办理，不会被西侧启屏卡住。
+function requireLiveMeetingDisplay(site, current, plan) {
+  const meeting = plan?.meetingPoint
+    ? { point: plan.meetingPoint.point, announcedAt: plan.meetingPoint.announcedAt }
+    : currentMeetingPoint(site, current);
+  if (!meeting || meeting.point !== 'west-shelter') return;
+  const live = issuedMeetingDisplays(site).some(record => record.announcedAt === meeting.announcedAt
+    && record.point === meeting.point && meetingDisplayIsLive(site, record.id));
+  if (!live) {
+    throw new Error('西侧候车亭公示屏尚未在现场实际启屏，不能发出西侧接驳车。');
+  }
+}
+
 function storeDeparture(site, current, reservations, plan) {
   const key = departuresKey(site);
   const records = readRecords(key);
@@ -34,7 +50,9 @@ function storeDeparture(site, current, reservations, plan) {
   const id = crypto.randomUUID();
   const record = { id, site, version: current.version, activatedAt: current.activatedAt,
     departedAt: new Date().toISOString(), reservations };
-  const point = currentMeetingPoint(site, current);
+  const point = plan?.meetingPoint
+    ? { point: plan.meetingPoint.point, label: plan.meetingPoint.label }
+    : currentMeetingPoint(site, current);
   if (point) record.meetingPoint = point;
   if (plan) {
     record.planId = plan.id;
@@ -63,6 +81,7 @@ export function departShuttle(site, expectedShift, reservationNumbers) {
     if (stationRidePlans(site).some(plan => plan.riders.some(rider => ids.includes(rider.reservationId)))) {
       throw new Error('此预约已有指定车辆，请按预备行程发车。');
     }
+    requireLiveMeetingDisplay(site, current);
     return storeDeparture(site, current, ids);
   };
   return withStationLock(site, depart);
@@ -84,6 +103,11 @@ export function prepareRidePlan(site, expectedShift, vehicle, time, seats) {
     }
     const id = crypto.randomUUID();
     const plan = { id, shift, vehicle, time, riders: [] };
+    // 登记时按当时发布的会合点留痕，换屏后本车次仍按原会合点办理。
+    const meeting = currentMeetingPoint(site, shift);
+    if (meeting) {
+      plan.meetingPoint = { point: meeting.point, label: meeting.label, announcedAt: meeting.announcedAt };
+    }
     if (seats !== undefined) plan.seats = seats;
     localStorage.setItem(key, JSON.stringify({ ...plans, [id]: plan }));
     return plan;
@@ -131,6 +155,7 @@ export function departPlannedRide(site, expectedShift, planId) {
     const previous = stationDepartures(site).find(record => record.planId === planId);
     if (previous) return previous;
     requireDriverReceipt(plan);
+    requireLiveMeetingDisplay(site, current, plan);
     return storeDeparture(site, current, plan.riders.map(rider => rider.reservationId), plan);
   });
 }
@@ -142,7 +167,7 @@ export function prepareDriverHandoff(site, expectedShift, planId) {
     if (!plan || !sameShift(plan.shift, shift) || stationDepartures(site).some(record => record.planId === planId)) {
       throw new Error('请选择本站待发的当班行程。');
     }
-    return issueDriverOrder(plan, currentMeetingPoint(site, shift)?.point);
+    return issueDriverOrder(plan, plan.meetingPoint?.point ?? currentMeetingPoint(site, shift)?.point);
   });
 }
 

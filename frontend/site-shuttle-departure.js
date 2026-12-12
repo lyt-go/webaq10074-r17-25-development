@@ -5,11 +5,13 @@ import {
 } from './shuttle-departure-store.js';
 import { sameShift } from './shuttle-store.js';
 import { SITE_NOTICES, siteNotice } from './site-notice-store.js';
-import { currentMeetingPoint, meetingPoints, publishMeetingPoint, SHUTTLE_MEETING_POINTS } from './shuttle-meeting-store.js';
+import { currentMeetingPoint, meetingPoints, publishMeetingPoint, registerIssuedMeetingDisplay,
+  issuedMeetingDisplays, SHUTTLE_MEETING_POINTS } from './shuttle-meeting-store.js';
 import { driverHandoff, readBoardingReceipt, readDriverReceipt } from './shuttle-driver-handoff.js';
 import { downloadJSON } from './json-download.js';
-import { downloadMeetingDirections, createMeetingDisplay, readMeetingDisplayEnd,
-  registerMeetingDisplayEnd, saveMeetingDisplay } from './shuttle-meeting-display.js';
+import { downloadMeetingDirections, createMeetingDisplay, readMeetingDisplayStart,
+  readMeetingDisplayEnd, registerMeetingDisplayStart, registerMeetingDisplayEnd,
+  saveMeetingDisplay, findMeetingDisplayRecord } from './shuttle-meeting-display.js';
 
 const site = new URLSearchParams(location.search).get('site')?.trim() ?? '';
 const shift = document.querySelector('#departure-shift');
@@ -42,6 +44,10 @@ const meetingButton = document.querySelector('#publish-shuttle-meeting');
 const meetingCurrent = document.querySelector('#departure-meeting-current');
 const meetingResult = document.querySelector('#departure-meeting-result');
 const downloadMeetingDisplay = document.querySelector('#download-meeting-display');
+const receiveDisplayStart = document.querySelector('#receive-meeting-display-start');
+const displayStartFile = document.querySelector('#meeting-display-start-file');
+const displayStartResult = document.querySelector('#meeting-display-start-result');
+const displayRecords = document.querySelector('#meeting-display-records');
 const receiveDisplayEnd = document.querySelector('#receive-meeting-display-end');
 const displayEndFile = document.querySelector('#meeting-display-end-file');
 const displayEndResult = document.querySelector('#meeting-display-end-result');
@@ -51,13 +57,26 @@ document.querySelector('#departure-back').href = `./site-shuttle-desk.html?${new
 let shown;
 let saving = false;
 let updatingPlan = false;
-let preparingMeetingDisplay = false;
+
+function refreshDisplayRecords() {
+  displayRecords.replaceChildren(...issuedMeetingDisplays(site).map(record => {
+    const item = document.createElement('li');
+    const detail = findMeetingDisplayRecord(site, record.id);
+    const state = !detail ? '材料已出具'
+      : detail.removedAt ? '已撤下'
+        : detail.start ? '实际启屏公示中' : '等待现场启屏';
+    item.textContent = `${meetingPoints[record.point]} 公示材料 ${record.id} · 发布于 ${record.announcedAt} · ${state}`;
+    return item;
+  }));
+}
 
 function refreshMeeting() {
   const point = currentMeetingPoint(site, shown);
   meetingCurrent.textContent = point ? `本班会合点：${point.label}` : '本班尚未发布会合点。';
   meetingButton.disabled = !shown;
-  downloadMeetingDisplay.disabled = preparingMeetingDisplay || !point;
+  // 有在途请求也保持可点，支持另一会合点材料的独立准备。
+  downloadMeetingDisplay.disabled = !point;
+  refreshDisplayRecords();
 }
 
 function refreshPlans(selected = plans.value) {
@@ -116,24 +135,43 @@ meetingForm.addEventListener('submit', event => {
 downloadMeetingDisplay.addEventListener('click', async () => {
   const active = siteNotice(site);
   const meeting = currentMeetingPoint(site, active);
-  if (preparingMeetingDisplay || !meeting) return;
-  preparingMeetingDisplay = true;
-  refreshMeeting();
+  if (!meeting) return;
+  // 独立准备：为本请求单独留底，北门迟到响应不会顶替之后选定的西侧材料。
+  const request = { meeting, announcedAt: meeting.announcedAt, point: meeting.point };
+  meetingResult.textContent = `正在准备 ${meeting.label} 公示屏材料。`;
   try {
     const steps = await downloadMeetingDirections(meeting.point);
     const current = siteNotice(site);
-    if (!sameShift(current, active) || currentMeetingPoint(site, current)?.announcedAt !== meeting.announcedAt) {
-      throw new Error('会合点在准备材料期间变更，请重新下载。');
+    const latest = currentMeetingPoint(site, current);
+    // 迟到的北门结果：会合点已切到西侧（或同点重新发布）后，旧请求一律作废，不能覆盖新选择。
+    if (!latest || latest.announcedAt !== request.announcedAt || latest.point !== request.point) {
+      throw new Error('会合点在准备材料期间已换屏，这份旧材料不再采用，请按当前会合点重新下载。');
     }
     const display = createMeetingDisplay(active, meeting, steps);
     saveMeetingDisplay(display);
+    registerIssuedMeetingDisplay(site, display);
     downloadJSON(display, `meeting-display-${display.id}.json`);
     meetingResult.textContent = `已下载 ${meeting.label} 公示屏材料。`;
   } catch (error) {
     meetingResult.textContent = error.message;
   } finally {
-    preparingMeetingDisplay = false;
     refreshMeeting();
+  }
+});
+
+receiveDisplayStart.addEventListener('submit', async event => {
+  event.preventDefault();
+  const file = displayStartFile.files[0];
+  if (!file) return;
+  try {
+    const confirmation = readMeetingDisplayStart(await file.text());
+    if (displayStartFile.files[0] !== file) return;
+    // 接续办理：另一柜台可凭同一份材料的实际启屏确认，接续原窗口已经开始的换屏登记。
+    const registered = registerMeetingDisplayStart(site, confirmation);
+    displayStartResult.textContent = `已接续登记 ${meetingPoints[registered.point]} 公示屏实际启屏 · 材料 ${registered.id}。`;
+    refreshDisplayRecords();
+  } catch (error) {
+    if (displayStartFile.files[0] === file) displayStartResult.textContent = error.message;
   }
 });
 
@@ -146,6 +184,7 @@ receiveDisplayEnd.addEventListener('submit', async event => {
     if (displayEndFile.files[0] !== file) return;
     const closed = registerMeetingDisplayEnd(site, confirmation);
     displayEndResult.textContent = `已登记 ${meetingPoints[closed.point]} 公示撤下 · ${closed.id}。`;
+    refreshDisplayRecords();
   } catch (error) {
     if (displayEndFile.files[0] === file) displayEndResult.textContent = error.message;
   }
@@ -260,5 +299,7 @@ document.querySelector('#ride-boarding-import').addEventListener('submit', async
 window.addEventListener('storage', event => {
   if (event.key === SITE_NOTICES || event.key?.startsWith('release-verify-desk:shuttle-departures:')) refresh();
   if (event.key === SHUTTLE_MEETING_POINTS) refreshMeeting();
+  if (event.key?.startsWith('release-verify-desk:shuttle-meeting-display:')
+      || event.key?.startsWith('release-verify-desk:shuttle-meeting-points:issued:')) refreshDisplayRecords();
 });
 refresh();

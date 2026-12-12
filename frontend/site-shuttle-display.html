@@ -19,9 +19,16 @@
     <section aria-label="公示屏办理">
       <label>当班公示屏材料 <input id="display-file" type="file" accept=".json,application/json"></label>
       <button id="display-start" type="button" disabled>开启公示</button>
+      <button id="display-download-start" type="button" disabled>下载启屏确认</button>
       <button id="display-stop" type="button" disabled>撤下此屏公示</button>
       <button id="display-download-end" type="button" disabled>下载撤下确认</button>
       <output id="display-operator-status" role="status"></output>
+    </section>
+    <section aria-label="启屏确认核对">
+      <form id="display-start-check">
+        <label>启屏确认文件 <input id="display-start-check-file" type="file" accept=".json,application/json"></label>
+      </form>
+      <output id="display-start-check-result" role="status"></output>
     </section>
   </main>
   <script type="module" src="./site-shuttle-display.js"></script>
